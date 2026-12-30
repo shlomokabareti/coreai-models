@@ -81,6 +81,31 @@ def _register_novel_configs() -> None:
             AutoConfig.register("muse_glimmer_text", _MuseGlimmerTextConfig)
             AutoConfig.register("muse_glimmer_assistant", _MuseGlimmerAssistantConfig)
 
+        if "lfm3_vl" not in CONFIG_MAPPING_NAMES:
+            # Liquid AI LFM3-VL: the decoder lives under `text_config` and the
+            # weights under `model.language_model.`. Only `model_type` matters
+            # for registry lookup; the fields are read as plain attributes.
+            class _Lfm3TextConfig(PretrainedConfig):
+                model_type = "lfm3_vl_text"
+
+                def __init__(self, **kwargs):
+                    super().__init__(**kwargs)
+
+            class _Lfm3VlConfig(PretrainedConfig):
+                model_type = "lfm3_vl"
+
+                def __init__(self, text_config=None, vision_config=None, **kwargs):
+                    super().__init__(**kwargs)
+                    if text_config is None or isinstance(text_config, dict):
+                        text_config = _Lfm3TextConfig(**(text_config or {}))
+                    self.text_config = text_config
+                    if vision_config is None or isinstance(vision_config, dict):
+                        vision_config = _Lfm3TextConfig(**(vision_config or {}))
+                    self.vision_config = vision_config
+
+            AutoConfig.register("lfm3_vl", _Lfm3VlConfig)
+            AutoConfig.register("lfm3_vl_text", _Lfm3TextConfig)
+
         if "qwen4_moe" not in CONFIG_MAPPING_NAMES:
             # Qwen4-MoE needs transformers >= 5.26. Only the text config is read; its fields
             # become attributes as they are, so a checkpoint's config.json must set them all.
@@ -169,6 +194,7 @@ def _get_registry() -> dict[str, ModelEntry]:
     from coreai_models.models.macos.hybridagent_latent_reasoning import (
         latent_reasoning_language_metadata,
     )
+    from coreai_models.models.macos.lfm3 import Lfm3ForCausalLM
     from coreai_models.models.macos.mistral import MistralForCausalLM
     from coreai_models.models.macos.mixtral import MixtralForCausalLM
     from coreai_models.models.macos.muse_glimmer import MuseGlimmerForCausalLM
@@ -272,6 +298,14 @@ def _get_registry() -> dict[str, ModelEntry]:
             tokenizer_subfolder="tokenizer-compat",
             # The prefill chunk defaults and the n-gram hash constants for `ngram_ids`.
             language_metadata=qwen4_language_metadata,
+        ),
+        # LFM3-VL: Liquid AI's hybrid conv/attention decoder (Lfm3-VL and
+        # fine-tunes such as LFM3-VL-2B-ComputerUse). Text decoder only; the
+        # vision tower is not yet ported.
+        "lfm3_vl": ModelEntry(
+            macos_class=Lfm3ForCausalLM,
+            hf_config_attr="text_config",
+            hf_state_dict_prefix="model.language_model.",
         ),
         # Qwen3-VL: vision-language model.
         # macos_class = standard text decoder (input_ids, for text-only use).

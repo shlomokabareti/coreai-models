@@ -119,6 +119,27 @@ def _export_paddleocr(args: argparse.Namespace, parser: argparse.ArgumentParser)
     )
 
 
+def _export_lfm3_vl(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Path:
+    from coreai_models.vlm.lfm3_vl import export_bundle
+
+    if args.platform is not None:
+        parser.error("--platform is supported for PaddleOCR only")
+    if args.compression not in (None, "none"):
+        parser.error("lfm3-vl does not support --compression yet")
+    if args.num_frames != 1:
+        parser.error("lfm3-vl vision export is single-image only (num_frames=1)")
+    return asyncio.run(
+        export_bundle(
+            args,
+            Path(args.output_dir) if args.output_dir else default_export_dir(),
+            max_ctx=args.max_context_length,
+            num_layers=args.num_layers,
+            overwrite=args.overwrite,
+            include_debug_info=args.include_debug_info,
+        )
+    )
+
+
 SUPPORTED_MODELS: dict[str, VLMSpec | CustomVLMRecipe] = {
     "paddleocr-vl-1.6": CustomVLMRecipe(
         hf_model_id="PaddlePaddle/PaddleOCR-VL-1.6",
@@ -155,6 +176,13 @@ SUPPORTED_MODELS: dict[str, VLMSpec | CustomVLMRecipe] = {
         image_mean=(0.48145466, 0.4578275, 0.40821073),  # CLIP normalization
         image_std=(0.26862954, 0.26130258, 0.27577711),
         rescale_factor=1.0,
+    ),
+    # Liquid AI LFM3-VL (incl. ComputerUse fine-tunes): hybrid conv/attention
+    # decoder with a 5-state contract + hybrid vision tower. Custom pipeline in
+    # vlm/lfm3_vl.py.
+    "lfm3-vl": CustomVLMRecipe(
+        hf_model_id="Uddipan242/LFM3-VL-2B-ComputerUse",
+        export=_export_lfm3_vl,
     ),
 }
 
