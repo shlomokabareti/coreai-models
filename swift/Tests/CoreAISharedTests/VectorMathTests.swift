@@ -31,7 +31,7 @@ struct VectorMathTests {
         // Large negative: a tiny positive value, never NaN. The naive `1/(1+exp(-x))` underflows
         // to exactly 0 here; the sign-branched form keeps the denormal.
         #expect(sigmoid(-100) > 0)
-        #expect(sigmoid(-100) < 1e-40)
+        #expect(Double(sigmoid(-100)) < 1e-40)
         #expect(sigmoid(-100).isNaN == false)
     }
 

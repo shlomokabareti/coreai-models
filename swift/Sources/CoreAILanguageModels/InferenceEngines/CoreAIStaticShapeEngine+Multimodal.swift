@@ -75,7 +75,7 @@ extension StaticShapeEngine: MultimodalInferenceEngine {
         let invEmbedScale = LogitsScalarType(1.0 / Double(hiddenDim).squareRoot())
         var scattered = 0
         image.view(as: LogitsScalarType.self).withUnsafePointer { imgPtr, _, _ in
-            var dstView = gathered.mutableView(as: LogitsScalarType.self)
+            let dstView = gathered.mutableView(as: LogitsScalarType.self)
             dstView.withUnsafeMutablePointer { dstPtr, _, _ in
                 for (imgIndex, pos) in positions.enumerated()
                 where pos >= alignedStep && pos < batchEnd {
@@ -306,7 +306,7 @@ extension StaticShapeEngine: MultimodalInferenceEngine {
         var compacted = NDArray(shape: [1, realCount, hiddenDim], scalarType: outArray.scalarType)
         guard hiddenDim > 0, realCount > 0 else { return compacted }
         outArray.view(as: LogitsScalarType.self).withUnsafePointer { srcPtr, _, _ in
-            var dstView = compacted.mutableView(as: LogitsScalarType.self)
+            let dstView = compacted.mutableView(as: LogitsScalarType.self)
             dstView.withUnsafeMutablePointer { dstPtr, _, _ in
                 var dstIndex = 0
                 for r in 0..<realPooledHeight {

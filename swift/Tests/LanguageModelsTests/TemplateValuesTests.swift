@@ -204,7 +204,7 @@ struct TemplateValuesTests {
     func canonicalJSONFailsForNestingTooDeep() throws {
         let nestedValue = "\(String(repeating: "[", count: 129)) 1 \(String(repeating: "]", count: 129))"
         // sanity check the input JSON (JSONSerialization will accept the nesting)
-        try #require(try JSONSerialization.jsonObject(with: Data(nestedValue.utf8)))
+        _ = try JSONSerialization.jsonObject(with: Data(nestedValue.utf8))
         // ensure TemplateValues rejects the nesting
         #expect(TemplateValues.canonicalJSON(nestedValue) == nil)
     }

@@ -15,7 +15,7 @@ import Tokenizers
 
 /// A `MockEngine` that also takes an image: every image encodes to `imageTokenCount` tokens, and each
 /// multimodal request's prompt tokens are recorded.
-private final class MockVisionEngine: MockEngine, MultimodalInferenceEngine {
+private final class MockVisionEngine: MockEngine, MultimodalInferenceEngine, @unchecked Sendable {
     let imageTokenCount: Int
     private(set) var prompts: [[Int32]] = []
 
@@ -489,7 +489,7 @@ private let vlmBundlePath = ProcessInfo.processInfo.environment["COREAI_TEST_VLM
     .enabled(if: vlmBundlePath != nil))
 struct VLMBundleTranscriptTests {
     private var bundleURL: URL { URL(fileURLWithPath: vlmBundlePath ?? "") }
-    private let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 32)
+    private let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 32)
 
     @Test("With the bundle's chat template, a single-turn prompt yields the tokens it did before")
     func singleTurnTokensAreUnchanged() async throws {

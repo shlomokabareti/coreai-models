@@ -196,7 +196,7 @@ struct ConstrainedGenerationSessionTests {
     // MARK: - Jump Forward Tests
 
     @Test func findJumpForwardStringReturnsNilAtChoice() throws {
-        var session = try createTestSession()
+        let session = try createTestSession()
 
         // At the start, multiple tokens are valid ("{") — no deterministic jump
         let jump = session.findJumpForwardString()

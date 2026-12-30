@@ -93,19 +93,20 @@ extension BatchScheduler {
                 let vocab = logits.count / (rows * q)
                 let chunkEntries = Mutex([[LogProbabilities.Entry]](repeating: [], count: requests.count))
                 let chunkStart = start
-                logits.withUnsafeBufferPointer { buffer in
-                    DispatchQueue.concurrentPerform(iterations: requests.count) { row in
-                        let request = requests[row]
-                        let real = min(q, request.tokens.count - chunkStart)
-                        guard real > 0 else { return }
-                        let rowStart = row * q * vocab
-                        let rowEntries = LogProbabilities.compute(
-                            logits: UnsafeBufferPointer(rebasing: buffer[rowStart..<rowStart + real * vocab]),
-                            vocabSize: vocab,
-                            targets: request.targets[chunkStart..<chunkStart + real],
-                            topK: request.topK)
-                        chunkEntries.withLock { $0[row] = rowEntries }
-                    }
+                DispatchQueue.concurrentPerform(iterations: requests.count) { row in
+                    let request = requests[row]
+                    let real = min(q, request.tokens.count - chunkStart)
+                    guard real > 0 else { return }
+                    let rowStart = row * q * vocab
+                    let rowEntries = logits[rowStart..<(rowStart + real * vocab)]
+                        .withUnsafeBufferPointer { rowBuffer in
+                            LogProbabilities.compute(
+                                logits: rowBuffer,
+                                vocabSize: vocab,
+                                targets: request.targets[chunkStart..<chunkStart + real],
+                                topK: request.topK)
+                        }
+                    chunkEntries.withLock { $0[row] = rowEntries }
                 }
                 for (row, rowEntries) in chunkEntries.withLock({ $0 }).enumerated() { entries[row] += rowEntries }
                 start += q

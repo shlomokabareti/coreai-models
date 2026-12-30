@@ -541,7 +541,7 @@ struct ConstrainedSessionSlotTests {
         let key = ConstrainedSessionKey(
             schema: Self.schema, maxWhitespaceCount: 32, stopTokenIds: [2], vocabularySize: 256)
         var made = false
-        let reused = try slot.checkOut(key) {
+        let reused = slot.checkOut(key) {
             made = true
             return held
         }

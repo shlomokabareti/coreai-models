@@ -273,10 +273,7 @@ public struct CoreAILanguageModel: LanguageModel {
             // Tokenization span
             let tokenizationSpan = InstrumentsProfiler.beginTokenization(inputLength: 0)
             // Map FM's reasoning level to a canonical effort string and pass it to makeTokens.
-            var reasoningEffort: String? = nil
-            if #available(FoundationModels 2.0, *) {
-                reasoningEffort = Self.reasoningEffortString(from: request.contextOptions.reasoningLevel)
-            }
+            let reasoningEffort = Self.reasoningEffortString(from: request.contextOptions.reasoningLevel)
 
             let toolPlan = try Self.toolCallingPlan(
                 mode: request.generationOptions.toolCallingMode, enabledTools: request.enabledToolDefinitions)
@@ -787,6 +784,10 @@ public struct CoreAILanguageModel: LanguageModel {
                     // Don't echo the model's prior reasoning back into the prompt.
                     continue
 
+                case .data:
+                    // Data entries carry attachments, not message text.
+                    continue
+
                 @unknown default:
                     continue
                 }
@@ -841,7 +842,6 @@ public struct CoreAILanguageModel: LanguageModel {
 
         /// Maps FM's `ContextOptions.ReasoningLevel` to our canonical effort string
         /// (light→low, moderate→medium, deep→high, custom→verbatim).
-        @available(FoundationModels 2.0, *)
         static func reasoningEffortString(from level: ContextOptions.ReasoningLevel?) -> String? {
             switch level {
             case .none: return nil

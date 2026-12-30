@@ -16,7 +16,6 @@ struct ReasoningEffortStringTests {
 
     @Test("maps reasoning levels to canonical effort strings")
     func mapping() {
-        guard #available(FoundationModels 2.0, *) else { return }
         #expect(Executor.reasoningEffortString(from: .light) == "low")
         #expect(Executor.reasoningEffortString(from: .moderate) == "medium")
         #expect(Executor.reasoningEffortString(from: .deep) == "high")

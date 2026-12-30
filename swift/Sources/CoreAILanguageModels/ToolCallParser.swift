@@ -209,7 +209,7 @@ public struct ToolCallParser: Sendable {
     /// part after the last open marker in `body` is a call, the part before that marker is an unread block
     /// and text, or, when it is only whitespace, a repeated marker that is dropped.
     private mutating func blockEvents(_ body: String, close: String?) -> [Event] {
-        if let close {
+        if close != nil {
             let calls = readCalls(from: body)
             if !calls.isEmpty { return calls }
             if !openMarker.isEmpty, let lastOpen = body.range(of: openMarker, options: .backwards) {

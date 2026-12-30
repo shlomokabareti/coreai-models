@@ -840,13 +840,11 @@ struct LLMRunner: AsyncParsableCommand, Sendable {
         var warmEngines: [(any SpeculativeEngine, String)] = [(targetEngine, "target")]
         if let draftEngine { warmEngines.append((draftEngine, "draft")) }
         for (engine, label) in warmEngines {
-            if let inferenceEngine = engine as? any InferenceEngine {
-                print("Warming up \(label)...")
-                try await performWarmup(
-                    mode: warmup, warmupLength: warmupLength, engine: inferenceEngine,
-                    samplingConfiguration: sampling)
-                try await engine.reset(to: 0)
-            }
+            print("Warming up \(label)...")
+            try await performWarmup(
+                mode: warmup, warmupLength: warmupLength, engine: engine,
+                samplingConfiguration: sampling)
+            try await engine.reset(to: 0)
         }
 
         let tokenizer = try await targetBundle.loadTokenizer()

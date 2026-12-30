@@ -76,7 +76,7 @@ struct NonFloatStateTests {
     func zeroFill(_ type: NDArray.ScalarType) throws {
         var array = NDArray(shape: [2, 3, 4], scalarType: type)
         let byteCount = 24 * (try #require(stateElementByteWidth(type)))
-        array.mutableRawView().withUnsafeMutableBytes { ptr, _, _ in
+        _ = array.mutableRawView().withUnsafeMutableBytes { ptr, _, _ in
             memset(ptr, 0x5A, byteCount)
         }
         zeroFillNDArray(&array)

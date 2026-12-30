@@ -72,7 +72,7 @@ struct LatentControlGraphTests {
         rng: inout some RandomNumberGenerator
     ) -> Int32 {
         var l = cpuTextLogits(logits, seen: seen, mode: mode, config: config)
-        return CompositeSampler.sample(from: &l, config: samplingConfig(config), using: &rng)
+        return ReferenceSampler.sample(from: &l, config: samplingConfig(config), using: &rng)
     }
 
     /// Indices of the three largest values, descending (one pass; a V-sized sort is slow in debug).
@@ -87,7 +87,7 @@ struct LatentControlGraphTests {
 
     static func cpuArgmax(_ logits: [Float16]) -> Int32 {
         var l = logits
-        return CompositeSampler.sample(from: &l, config: .greedy)
+        return ReferenceSampler.sample(from: &l, config: .greedy)
     }
 
     /// Background noise plus a peaked head of `headCount` random ids, like real LM logits.
@@ -284,7 +284,7 @@ struct LatentControlGraphTests {
             gpu[gt, default: 0] += 1
             guard i < pairedDraws else { continue }
             var l = cpuLogits
-            let ct = CompositeSampler.sample(from: &l, config: cpuConfig, using: &cpuRng)
+            let ct = ReferenceSampler.sample(from: &l, config: cpuConfig, using: &cpuRng)
             cpu[ct, default: 0] += 1
             if gt != ct { mismatches += 1 }
         }

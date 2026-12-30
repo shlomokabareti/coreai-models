@@ -80,7 +80,7 @@ struct AdditivePenaltyProcessorTests {
         let config = SamplingConfiguration(
             temperature: 0, logitBias: [0: -100.0])
         var logits: [LogitsScalarType] = [LogitsScalarType(5.0), LogitsScalarType(4.0), LogitsScalarType(1.0)]
-        let token = config.fallbackSampler(from: &logits, tokenHistory: [] as [Int32])
+        let token = config.cpuSampler(from: &logits, tokenHistory: [] as [Int32])
         #expect(token == 1)
     }
 
@@ -89,7 +89,7 @@ struct AdditivePenaltyProcessorTests {
         // Token 0 leads by 1.0 but appeared twice; frequency 1.0 * 2 = 2.0 penalty flips it.
         let config = SamplingConfiguration(temperature: 0, frequencyPenalty: 1.0)
         var logits: [LogitsScalarType] = [LogitsScalarType(5.0), LogitsScalarType(4.0), LogitsScalarType(1.0)]
-        let token = config.fallbackSampler(from: &logits, tokenHistory: [0, 0] as [Int32])
+        let token = config.cpuSampler(from: &logits, tokenHistory: [0, 0] as [Int32])
         #expect(token == 1)
     }
 }

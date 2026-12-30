@@ -57,7 +57,7 @@ struct RGB8Image: Sendable, Equatable {
             let format = vImage_CGImageFormat(
                 bitsPerComponent: 8 * bytes, bitsPerPixel: 8 * bytes * channels, colorSpace: space,
                 bitmapInfo: [CGBitmapInfo(rawValue: alpha.rawValue), bytes == 2 ? .byteOrder16Little : []]),
-            var buffer = try? vImage_Buffer(cgImage: source, format: format)
+            let buffer = try? vImage_Buffer(cgImage: source, format: format)
         else { throw EmbeddingError.imageConversionFailed }
         defer { buffer.free() }
         var pixels = [UInt8](repeating: 0, count: width * height * 3)

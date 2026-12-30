@@ -62,6 +62,8 @@ final class ErrorRecordingCommandQueue: NSObject, MTLCommandQueue, @unchecked Se
     func makeCommandBufferWithUnretainedReferences() -> (any MTLCommandBuffer)? {
         recording(base.makeCommandBufferWithUnretainedReferences())
     }
+    @available(macOS, deprecated: 10.13, message: "Use MTLCaptureScope instead")
+    @available(iOS, deprecated: 11.0, message: "Use MTLCaptureScope instead")
     func insertDebugCaptureBoundary() { base.insertDebugCaptureBoundary() }
     func addResidencySet(_ residencySet: any MTLResidencySet) { base.addResidencySet(residencySet) }
     func removeResidencySet(_ residencySet: any MTLResidencySet) { base.removeResidencySet(residencySet) }

@@ -43,7 +43,7 @@ struct PipelinedTokenInputHandler {
                 .assumingMemoryBound(to: Int32.self)
                 .advanced(by: processedTokenCount)
             let tokenArray = Array(tokens)
-            tokenArray.withUnsafeBufferPointer { src in
+            _ = tokenArray.withUnsafeBufferPointer { src in
                 memcpy(dst, src.baseAddress!, tokenArray.count * MemoryLayout<Int32>.size)
             }
         }

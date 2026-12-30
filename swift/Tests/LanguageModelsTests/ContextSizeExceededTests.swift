@@ -86,7 +86,7 @@ private struct MockTextModel {
 
 /// A `MockEngine` that takes an image, which encodes to `imageTokenCount` tokens; records each
 /// multimodal prompt it is asked to generate from.
-private final class MockContextVisionEngine: MockEngine, MultimodalInferenceEngine {
+private final class MockContextVisionEngine: MockEngine, MultimodalInferenceEngine, @unchecked Sendable {
     let imageTokenCount = 3
     private(set) var prompts: [[Int32]] = []
 

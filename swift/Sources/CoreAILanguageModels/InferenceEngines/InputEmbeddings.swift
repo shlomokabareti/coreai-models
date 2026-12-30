@@ -68,7 +68,7 @@ public struct InputEmbeddings: Sendable {
     private static func copy<Scalar: BitwiseCopyable>(
         _ parts: [InputEmbeddings], into destination: inout NDArray, as _: Scalar.Type
     ) {
-        var destinationView = destination.mutableView(as: Scalar.self)
+        let destinationView = destination.mutableView(as: Scalar.self)
         destinationView.withUnsafeMutablePointer { destinationPointer, _, _ in
             var offset = 0
             for part in parts {

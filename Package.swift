@@ -85,6 +85,8 @@ let package = Package(
                 .define("CXGRAMMAR_IMPORT"),
                 .enableUpcomingFeature("MemberImportVisibility"),
                 .enableExperimentalFeature("Lifetimes"),
+                // New (non-deprecated) vecLib/LAPACK interface; LP64 ints unchanged.
+                .unsafeFlags(["-Xcc", "-DACCELERATE_NEW_LAPACK"]),
             ],
             linkerSettings: [
                 .linkedLibrary("c++")
@@ -160,7 +162,9 @@ let package = Package(
             ],
             path: "swift/Sources/CoreAISpeech",
             swiftSettings: [
-                .enableUpcomingFeature("MemberImportVisibility")
+                .enableUpcomingFeature("MemberImportVisibility"),
+                // New (non-deprecated) vecLib/LAPACK interface; LP64 ints unchanged.
+                .unsafeFlags(["-Xcc", "-DACCELERATE_NEW_LAPACK"]),
             ]
         ),
 
@@ -173,7 +177,9 @@ let package = Package(
             ],
             path: "swift/Sources/CoreAIDiffusionPipeline",
             swiftSettings: [
-                .enableUpcomingFeature("MemberImportVisibility")
+                .enableUpcomingFeature("MemberImportVisibility"),
+                // New (non-deprecated) vecLib/LAPACK interface; LP64 ints unchanged.
+                .unsafeFlags(["-Xcc", "-DACCELERATE_NEW_LAPACK"]),
             ]
         ),
 

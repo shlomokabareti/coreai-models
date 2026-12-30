@@ -1558,7 +1558,7 @@ struct EngineImpl: ~Copyable {
 
         // Pre-grow KV cache
         let totalNeeded = prompt.count + maxTokens
-        try kvCache.ensureCapacity(forContextLength: totalNeeded, queue: pipelineQueue)
+        _ = try kvCache.ensureCapacity(forContextLength: totalNeeded, queue: pipelineQueue)
 
         // The grammar starts after the prompt, so the prompt prefills as it does in runCompletion.
         let prefillStart = processedTokenCount
