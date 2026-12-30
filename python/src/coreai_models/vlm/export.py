@@ -124,8 +124,6 @@ def _export_lfm3_vl(args: argparse.Namespace, parser: argparse.ArgumentParser) -
 
     if args.platform is not None:
         parser.error("--platform is supported for PaddleOCR only")
-    if args.compression not in (None, "none"):
-        parser.error("lfm3-vl does not support --compression yet")
     if args.num_frames != 1:
         parser.error("lfm3-vl vision export is single-image only (num_frames=1)")
     return asyncio.run(
@@ -135,6 +133,7 @@ def _export_lfm3_vl(args: argparse.Namespace, parser: argparse.ArgumentParser) -
             max_ctx=args.max_context_length,
             num_layers=args.num_layers,
             overwrite=args.overwrite,
+            compression=args.compression or "none",
             include_debug_info=args.include_debug_info,
         )
     )

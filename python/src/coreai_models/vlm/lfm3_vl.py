@@ -86,6 +86,7 @@ async def export_bundle(
     max_ctx: int,
     num_layers: int | None,
     overwrite: bool,
+    compression: str = "none",
     include_debug_info: bool,
 ) -> Path:
     """Full LFM3-VL bundle: text decoder + embed + tokenizer + vision + metadata."""
@@ -127,7 +128,24 @@ async def export_bundle(
     model = model.eval()
     logging.info("Model loaded.")
 
-    # ---- 3. Reference inputs via the model's export contract ----
+    # ---- 3. Apply quantization (text decoder only) ----
+    if compression != "none":
+        from coreai_models.export.compression import quantize_for_export
+        from coreai_models.export.presets import get_preset
+
+        preset = get_preset(compression)
+        quant_cfg = preset.get("torch_quantization_config")
+        if quant_cfg is None:
+            raise ValueError(
+                f"Preset '{compression}' has no torch_quantization_config. "
+                "VLM text decoder quantization requires a macOS quantization preset."
+            )
+        quant_cfg = dict(quant_cfg)
+        logging.info(f"Applying {compression} quantization to text decoder...")
+        model = quantize_for_export(model, text_cfg, torch.float16, quant_cfg)
+        logging.info("Quantization complete.")
+
+    # ---- 4. Reference inputs via the model's export contract ----
     trace_spec = TraceSpec(
         max_context_length=max_ctx,
         cache_seq_len=min(model.trace_kv_cache_seq_len, max_ctx),
