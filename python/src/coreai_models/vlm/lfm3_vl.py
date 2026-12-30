@@ -87,6 +87,7 @@ async def export_bundle(
     num_layers: int | None,
     overwrite: bool,
     compression: str = "none",
+    vision_compression: str = "none",
     include_debug_info: bool,
 ) -> Path:
     """Full LFM3-VL bundle: text decoder + embed + tokenizer + vision + metadata."""
@@ -239,6 +240,7 @@ async def export_bundle(
             raw_cfg,
             overwrite,
             include_debug_info,
+            compression=vision_compression,
         )
     return bundle_path
 
@@ -250,6 +252,7 @@ async def _export_vision_encoder(
     vl_config,
     overwrite: bool,
     include_debug_info: bool,
+    compression: str = "none",
 ) -> str:
     """Export ``vision.aimodel``: pixels -> patchify -> tower -> projector -> f16."""
     logging.info("Loading LFM3-VL vision tower + projector from safetensors...")
@@ -257,12 +260,32 @@ async def _export_vision_encoder(
         model_dir, vl_config, image_size=spec.image_size
     ).eval()
 
-    pixel_shape = (1, 3, spec.image_size, spec.image_size)
+    pixel_values = torch.randn(1, 3, spec.image_size, spec.image_size, dtype=torch.float32)
+    export_module = encoder
+    if compression != "none":
+        from coreai_models.export.compression import quantize_pytorch_model
+        from coreai_models.export.presets import get_preset
+
+        quant_cfg = get_preset(compression).get("torch_quantization_config")
+        if quant_cfg is None:
+            raise ValueError(
+                f"Preset '{compression}' has no torch_quantization_config. "
+                "Vision compression needs a weight-quantization preset (e.g. '4bit')."
+            )
+        logging.info(f"Applying {compression} quantization to vision encoder...")
+        export_module = quantize_pytorch_model(
+            encoder,
+            (pixel_values,),
+            {},
+            dict(quant_cfg),
+            cache_seq_len=1,
+            state_indices=(),
+        )
     num_visual_tokens = spec.num_visual_tokens
     text_hidden = vl_config.text_config.hidden_size
 
     with torch.no_grad():
-        test_out = encoder(torch.randn(*pixel_shape, dtype=torch.float32))
+        test_out = export_module(pixel_values)
         logging.info(
             f"Vision encoder output {tuple(test_out.shape)} {test_out.dtype}; "
             f"expected (1, {num_visual_tokens}, {text_hidden}) torch.float16"
@@ -271,14 +294,14 @@ async def _export_vision_encoder(
             raise RuntimeError(f"Vision output shape mismatch: {tuple(test_out.shape)}")
 
     program = export_to_coreai(
-        encoder,
-        {"pixel_values": torch.randn(*pixel_shape, dtype=torch.float32)},
+        export_module,
+        {"pixel_values": pixel_values},
         dynamic_shapes=None,
         input_names=("pixel_values",),
         output_names=("image_features",),
         include_debug_info=include_debug_info,
     )
-    del encoder
+    del encoder, export_module
 
     vision_path = bundle_path / "vision.aimodel"
     if vision_path.exists():

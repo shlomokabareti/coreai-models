@@ -134,6 +134,7 @@ def _export_lfm3_vl(args: argparse.Namespace, parser: argparse.ArgumentParser) -
             num_layers=args.num_layers,
             overwrite=args.overwrite,
             compression=args.compression or "none",
+            vision_compression=args.vision_compression or "none",
             include_debug_info=args.include_debug_info,
         )
     )
@@ -1010,9 +1011,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--compression",
         default=None,
         help="Compression preset for the text decoder (e.g. '4bit', 'none'; default 'none'). "
-        "The vision encoder and embedding are always exported at full precision. "
+        "The embedding is always exported at full precision. "
         "PaddleOCR takes none, int8 (default) or int4, which also compress its vision "
         "projector and embedding.",
+    )
+    parser.add_argument(
+        "--vision-compression",
+        default=None,
+        help="Compression preset for the vision encoder (e.g. '4bit'; default 'none' "
+        "= full precision). lfm3-vl only; weight-only presets keep the f16 "
+        "image_features contract.",
     )
     parser.add_argument(
         "--verbose",
@@ -1024,6 +1032,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def _run(spec: VLMSpec, args: argparse.Namespace) -> Path:
+    if (args.vision_compression or "none") != "none":
+        raise ValueError("--vision-compression is currently supported for lfm3-vl only")
     output_dir = Path(args.output_dir) if args.output_dir else default_export_dir()
     bundle_path = await export_text_bundle(
         spec,
