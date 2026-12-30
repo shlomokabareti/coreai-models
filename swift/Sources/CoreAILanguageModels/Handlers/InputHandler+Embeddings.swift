@@ -25,18 +25,21 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
     private let positionIdsDescriptor: NDArrayDescriptor
     private let imageTokenId: Int32
     private let embed: Embed
+    private let useCompactPositionIds: Bool
 
     public init(
         embeddingsInputName: String,
         positionIdsName: String,
         positionIdsDescriptor: NDArrayDescriptor,
         imageTokenId: Int32,
+        useCompactPositionIds: Bool = false,
         embed: @escaping Embed
     ) {
         self.embeddingsInputName = embeddingsInputName
         self.positionIdsName = positionIdsName
         self.positionIdsDescriptor = positionIdsDescriptor
         self.imageTokenId = imageTokenId
+        self.useCompactPositionIds = useCompactPositionIds
         self.embed = embed
         self.inputNames = [embeddingsInputName, positionIdsName]
     }
@@ -48,9 +51,13 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
 
     /// Embeds the step's tokens and, when `imageEmbeddings` is given, scatter-merges them into
     /// the image placeholder positions of `context.tokens`.
+    ///
+    /// `firstImageRow` is the image-embedding row of the batch's first placeholder: chunked
+    /// prefill hands each chunk only the rows its own placeholders need.
     public mutating func prepare(
         _ context: InputContext,
-        imageEmbeddings: NDArray?
+        imageEmbeddings: NDArray?,
+        firstImageRow: Int = 0
     ) async throws -> [String: NDArray] {
         let tokens = context.tokens
         let batchSize = tokens.count
@@ -62,15 +69,27 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
                 textEmbeddings: embeddings,
                 imageEmbeddings: imageEmbeddings,
                 tokens: tokens,
-                imageTokenId: imageTokenId
+                imageTokenId: imageTokenId,
+                firstImageRow: firstImageRow
             )
             CLILogger.log("  - scatter merge complete")
         }
 
-        let totalPositions = context.processedTokenCount + batchSize
-        let resolvedPosDesc = positionIdsDescriptor.resolvingDynamicDimensions([1, totalPositions])
-        var positionIds = NDArray(descriptor: resolvedPosDesc)
-        fillNDArray(&positionIds, as: Int32.self, count: totalPositions) { Int32($0) }
+        let positionIds: NDArray
+        if useCompactPositionIds {
+            let resolvedPosDesc = positionIdsDescriptor.resolvingDynamicDimensions([1, batchSize])
+            var pos = NDArray(descriptor: resolvedPosDesc)
+            fillNDArray(&pos, as: Int32.self, count: batchSize) {
+                Int32(context.processedTokenCount + $0)
+            }
+            positionIds = pos
+        } else {
+            let totalPositions = context.processedTokenCount + batchSize
+            let resolvedPosDesc = positionIdsDescriptor.resolvingDynamicDimensions([1, totalPositions])
+            var pos = NDArray(descriptor: resolvedPosDesc)
+            fillNDArray(&pos, as: Int32.self, count: totalPositions) { Int32($0) }
+            positionIds = pos
+        }
 
         return [
             embeddingsInputName: embeddings,
@@ -82,20 +101,24 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
 
     /// Merge text embeddings with image embeddings by replacing the image placeholder rows.
     ///
-    /// Copies image row `i` over the text row of the `i`-th `imageTokenId` in `tokens`. Throws unless
-    /// the placeholder count matches the image rows and both share a hidden size.
+    /// Copies image row `firstImageRow + i` over the text row of the `i`-th `imageTokenId` in
+    /// `tokens`. Chunked prefill passes the rank of the chunk's first placeholder so a chunk
+    /// holding a slice of the placeholders reads only its own rows. Throws unless the rows
+    /// needed stay inside `imageEmbeddings` and both share a hidden size.
     ///
     /// - Parameters:
     ///   - textEmbeddings: Text token embeddings NDArray, shape `[1, seq_len, hidden_dim]`
     ///   - imageEmbeddings: Vision embeddings NDArray, shape `[1, image_token_count, hidden_dim]`
     ///   - tokens: Token IDs for locating image placeholder positions
     ///   - imageTokenId: The image placeholder token
+    ///   - firstImageRow: Image row of the first placeholder in `tokens` (0 for a whole prompt)
     /// - Returns: Merged embeddings NDArray, shape `[1, seq_len, hidden_dim]`
     static func scatterMerge(
         textEmbeddings: NDArray,
         imageEmbeddings: NDArray,
         tokens: ArraySlice<Int32>,
-        imageTokenId: Int32
+        imageTokenId: Int32,
+        firstImageRow: Int = 0
     ) throws -> NDArray {
         guard textEmbeddings.shape.count == 3, textEmbeddings.shape[1] == tokens.count,
             let hiddenDim = textEmbeddings.shape.last, hiddenDim > 0
@@ -115,10 +138,14 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
         CLILogger.log("  - scatter merge: \(imagePositions.count) image positions, hidden_dim=\(hiddenDim)")
 
         let expectedCount = imageEmbeddings.shape[1]
-        guard imagePositions.count == expectedCount else {
+        guard !imagePositions.isEmpty else {
             throw InferenceRuntimeError.invalidArgument(
-                "scatterMerge: found \(imagePositions.count) image placeholder tokens, "
-                    + "expected \(expectedCount) from embeddings. Check prompt template.")
+                "scatterMerge: no image placeholder tokens in the batch")
+        }
+        guard firstImageRow >= 0, firstImageRow + imagePositions.count <= expectedCount else {
+            throw InferenceRuntimeError.invalidArgument(
+                "scatterMerge: \(imagePositions.count) image placeholders need rows "
+                    + "\(firstImageRow)..<\(firstImageRow + imagePositions.count) of \(expectedCount)")
         }
         guard imageEmbeddings.shape.last == hiddenDim else {
             throw InferenceRuntimeError.invalidArgument(
@@ -136,7 +163,7 @@ public struct EmbeddingsInputHandler: SyncInputHandler {
             let mutableView = merged.mutableView(as: Float16.self)
             mutableView.withUnsafeMutablePointer { mergedPtr, _, _ in
                 for (i, pos) in imagePositions.enumerated() {
-                    let srcOffset = i * hiddenDim
+                    let srcOffset = (firstImageRow + i) * hiddenDim
                     let dstOffset = pos * hiddenDim
                     (mergedPtr + dstOffset).update(
                         from: imgPtr + srcOffset,
@@ -157,6 +184,7 @@ extension EmbeddingsInputHandler {
         positionIdsName: String,
         positionIdsDescriptor: NDArrayDescriptor,
         imageTokenId: Int32,
+        useCompactPositionIds: Bool = false,
         embedFunction: InferenceFunction,
         embedFunctionDescriptor: InferenceFunctionDescriptor
     ) {
@@ -165,6 +193,7 @@ extension EmbeddingsInputHandler {
             positionIdsName: positionIdsName,
             positionIdsDescriptor: positionIdsDescriptor,
             imageTokenId: imageTokenId,
+            useCompactPositionIds: useCompactPositionIds,
             embed: { tokens in
                 try await Self.runEmbedTokens(
                     tokens, function: embedFunction, descriptor: embedFunctionDescriptor)

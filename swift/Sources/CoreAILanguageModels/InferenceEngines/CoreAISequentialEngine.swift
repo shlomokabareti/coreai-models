@@ -242,12 +242,8 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
                     "Vision-language decoders with an '\(NgramHasher.inputName)' input are not supported")
             }
             // Vision-language decoder: token embeddings in, from `embed_tokens` plus the image
-            // scatter-merge in the input handler.
-            // TODO: Support engine-managed sliding rings (compact position_ids, ring-bounded image prefill).
-            guard stateHandlers.slidingRingCapacity == nil else {
-                throw InferenceRuntimeError.invalidArgument(
-                    "Vision-language decoders with an engine-managed sliding-window cache are not supported")
-            }
+            // scatter-merge in the input handler. Sliding-ring states are fine: prefill chunks
+            // at ring boundaries and each chunk scatter-merges only its own image rows.
             let names = try InputLayout.resolveEmbeddingsInputs(inputNames: descriptor.inputNames)
             logitsName = InputLayout.resolveLogitsName(from: descriptor.outputNames)
 
@@ -285,6 +281,7 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
                     positionIdsName: names.positionIds,
                     positionIdsDescriptor: posIdsDesc,
                     imageTokenId: imageTokenId,
+                    useCompactPositionIds: stateHandlers.isAllSlidingCache,
                     embedFunction: embedFn,
                     embedFunctionDescriptor: embedDesc
                 )
@@ -458,9 +455,11 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
     /// `.lastPosition`, and `[tokens.count × vocabSize]` for `.allPositions`.
     ///
     /// `imageEmbeddings` are scatter-merged over the batch's image placeholders (multimodal prefill
-    /// on a vision-language model only).
+    /// on a vision-language model only). `imageRowOffset` is the embedding row of the batch's
+    /// first placeholder — chunked prefill passes each chunk its own slice's rank.
     private func processTokenBatch(
         _ tokens: ArraySlice<Int32>, logits: LogitsRequest, imageEmbeddings: NDArray? = nil,
+        imageRowOffset: Int = 0,
         sessionState: GenerationSessionState
     ) async throws -> [LogitsScalarType] {
         let batchSize = tokens.count
@@ -490,7 +489,8 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
             guard var embeddingsHandler = handler as? EmbeddingsInputHandler else {
                 throw InferenceRuntimeError.invalidState("image embeddings need an embeddings-input decoder")
             }
-            inputs = try await embeddingsHandler.prepare(context, imageEmbeddings: imageEmbeddings)
+            inputs = try await embeddingsHandler.prepare(
+                context, imageEmbeddings: imageEmbeddings, firstImageRow: imageRowOffset)
             handler = embeddingsHandler
         } else {
             inputs = try await handler.prepare(context)
@@ -836,8 +836,10 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
     }
 
     /// Run one prefill chunk on the prefill graph: KV cache writes only, no logits.
+    /// `imageEmbeddings`/`imageRowOffset` scatter-merge a chunk's own image rows (multimodal).
     private func encodePrefillChunk(
         _ tokens: ArraySlice<Int32>, using prefillFn: InferenceFunction,
+        imageEmbeddings: NDArray? = nil, imageRowOffset: Int = 0,
         sessionState: GenerationSessionState
     ) async throws {
         let batchSize = tokens.count
@@ -849,7 +851,17 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
         guard var handler = sessionState.inputHandler else {
             throw InferenceRuntimeError.invalidState("session has no input handler")
         }
-        let inputs = try await handler.prepare(context)
+        let inputs: [String: NDArray]
+        if let imageEmbeddings {
+            guard var embeddingsHandler = handler as? EmbeddingsInputHandler else {
+                throw InferenceRuntimeError.invalidState("image embeddings need an embeddings-input decoder")
+            }
+            inputs = try await embeddingsHandler.prepare(
+                context, imageEmbeddings: imageEmbeddings, firstImageRow: imageRowOffset)
+            handler = embeddingsHandler
+        } else {
+            inputs = try await handler.prepare(context)
+        }
         sessionState.inputHandler = handler  // Value type: store it back to keep its reusable buffers.
 
         try await runWithStatesNoOutputs(
@@ -961,7 +973,8 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
     // MARK: - Multimodal Prefill
 
     /// Run the multimodal prefill: embed `tokens`, scatter-merge the image embeddings over their
-    /// placeholders, and run the decoder, in one forward pass.
+    /// placeholders, and run the decoder — chunked like text prefill so sliding-ring states see
+    /// ring-bounded writes, with each chunk merging only its own image rows.
     ///
     /// - Parameters:
     ///   - embeddedInput: Image or video embeddings from `encodeImage` / `encodeVideo`
@@ -985,8 +998,83 @@ public final class CoreAISequentialEngine: MultimodalInferenceEngine, Idempotent
 
         CLILogger.log("VLM prefill: \(tokens.count) tokens")
 
-        return try await processTokenBatch(
-            tokens, logits: .lastPosition, imageEmbeddings: embeddedInput.embeddings, sessionState: sessionState)
+        // The i-th image placeholder in `tokens` takes image row i. Chunked prefill hands each
+        // chunk the rank of its first placeholder, so a chunk holding a slice of the
+        // placeholders merges only its own rows.
+        let imageTokenId = visionFrontEnd?.visionConfig.imageTokenId ?? -1
+        var placeholderIndices: [Int] = []
+        if imageTokenId >= 0 {
+            for (index, token) in tokens.enumerated() where token == imageTokenId {
+                placeholderIndices.append(index)
+            }
+        }
+        let expectedRows =
+            embeddedInput.embeddings.shape.count > 1
+            ? embeddedInput.embeddings.shape[1] : 0
+        guard placeholderIndices.count == expectedRows else {
+            throw InferenceRuntimeError.invalidArgument(
+                "Multimodal prefill: \(placeholderIndices.count) image placeholder tokens but "
+                    + "\(expectedRows) embedding rows. Check prompt template.")
+        }
+        let tokenBase = tokens.startIndex
+
+        /// First image row `chunk` needs, or nil when it holds no placeholder.
+        func firstImageRow(for chunk: ArraySlice<Int32>) -> Int? {
+            let localStart = chunk.startIndex - tokenBase
+            guard let rank = placeholderIndices.firstIndex(where: { $0 >= localStart }),
+                placeholderIndices[rank] < localStart + chunk.count
+            else { return nil }
+            return rank
+        }
+
+        // Without a prefill graph every chunk runs on write-first `main`; past a sliding ring
+        // only single-token steps are correct there (same rule as text prefill).
+        if prefillFunction == nil, slidingRingCapacity != nil {
+            var logits: [LogitsScalarType] = []
+            var remaining = tokens
+            for size in mainGraphStepSizes(
+                tokenCount: tokens.count, chunkSize: config.prefillChunkSize,
+                startOffset: sessionState.processedTokenCount, ringCapacity: slidingRingCapacity)
+            {
+                let end = remaining.startIndex + size
+                let chunk = remaining[remaining.startIndex..<end]
+                let row = firstImageRow(for: chunk)
+                logits = try await processTokenBatch(
+                    chunk, logits: .lastPosition,
+                    imageEmbeddings: row != nil ? embeddedInput.embeddings : nil,
+                    imageRowOffset: row ?? 0,
+                    sessionState: sessionState)
+                remaining = remaining[end...]
+            }
+            return lastTokenLogits(from: logits, vocabSize: config.vocabSize)
+        }
+
+        let heldBack = prefillHeldBackTokens(hasPrefillGraph: prefillFunction != nil)
+        return try await runChunkedPrefill(
+            tokens: tokens,
+            chunkSize: config.prefillChunkSize,
+            heldBack: heldBack,
+            vocabSize: config.vocabSize,
+            startOffset: sessionState.processedTokenCount,
+            ringCapacity: slidingRingCapacity
+        ) { chunk, isHeldBack in
+            let row = firstImageRow(for: chunk)
+            let imageEmbeddings = row != nil ? embeddedInput.embeddings : nil
+            let rowOffset = row ?? 0
+            // Held-back tail (and every chunk when there is no prefill graph) runs through
+            // `main` for logits; earlier chunks fill the KV cache via the prefill graph.
+            if !isHeldBack, let prefillFn = self.prefillFunction {
+                try await self.encodePrefillChunk(
+                    chunk, using: prefillFn,
+                    imageEmbeddings: imageEmbeddings, imageRowOffset: rowOffset,
+                    sessionState: sessionState)
+                return []
+            }
+            return try await self.processTokenBatch(
+                chunk, logits: .lastPosition,
+                imageEmbeddings: imageEmbeddings, imageRowOffset: rowOffset,
+                sessionState: sessionState)
+        }
     }
 
     // MARK: - Generate (primary API)

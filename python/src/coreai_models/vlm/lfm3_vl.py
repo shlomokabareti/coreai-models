@@ -14,12 +14,12 @@ already understands.
 
 Differences from the shared :func:`vlm.export._run` path:
 
-- The decoder uses the ``Lfm3ForCausalLMEmbeddingsWindowedSliding`` variant:
-  the CoreAI VLM runtime rejects engine-managed sliding-window rings, so
-  ``sliding_attention`` layers keep their window semantics (own RoPE,
-  256-token mask) but read/write the growing ``keyCache``/``valueCache``
-  under an explicit window mask instead of a ring. State contract is
-  ``keyCache`` / ``valueCache`` / ``convStates``.
+- The decoder uses ``Lfm3ForCausalLMEmbeddings`` with its faithful state
+  contract: growing ``keyCache``/``valueCache`` for ``full_attention``
+  layers, a 256-slot ``slidingKeyCache``/``slidingValueCache`` ring for
+  ``sliding_attention`` layers, and ``convStates`` for the short convs.
+  The Swift engine chunks multimodal prefill at ring boundaries and
+  scatter-merges each chunk's own image rows.
 - A ``prefill`` entrypoint is exported alongside ``main``.
 - The vision encoder is our standalone :class:`Lfm3VlVisionEncoder`, loaded
   straight from safetensors (transformers has no ``lfm3_vl`` support).
@@ -39,9 +39,8 @@ from coreai_models._constants import MAIN_GRAPH_NAME
 from coreai_models.export.bundle import write_tokenizer
 from coreai_models.export.macos import export_to_coreai
 from coreai_models.export.metadata import build_aimodel_metadata
-from coreai_models.export.paths import default_export_dir
 from coreai_models.models.base import TraceSpec
-from coreai_models.models.macos.lfm3 import Lfm3ForCausalLMEmbeddingsWindowedSliding
+from coreai_models.models.macos.lfm3 import Lfm3ForCausalLMEmbeddings
 from coreai_models.models.macos.lfm3_vl_vision import (
     load_lfm3_vl_vision_from_safetensors,
 )
@@ -69,10 +68,13 @@ LFM3_VL_SPEC = VLMSpec(
 )
 
 # Runner-visible state kinds for metadata.json `language.states`
-# (Swift StateKind raw values). No sliding ring: the VLM runtime rejects it.
+# (Swift StateKind raw values): growing KV for full attention, ring for
+# sliding attention, fixed for the conv windows.
 _STATE_KINDS = {
     "keyCache": "kv_cache",
     "valueCache": "kv_cache",
+    "slidingKeyCache": "sliding_cache",
+    "slidingValueCache": "sliding_cache",
     "convStates": "fixed",
 }
 
@@ -108,17 +110,14 @@ async def export_bundle(
     )
     raw_cfg = AutoConfig.from_pretrained(model_dir)
     text_cfg = raw_cfg.text_config
-    # Sliding layers keep their window via an explicit mask over the growing
-    # KV cache: identical attention to the ring, ring-free state (see docstring).
-    text_cfg.sliding_window_masked = True
     hidden_size = text_cfg.hidden_size
     vocab_size = text_cfg.vocab_size
     logging.info(f"Text config: hidden={hidden_size}, vocab={vocab_size}, ctx={max_ctx}")
 
-    # ---- 2. Text decoder (inputs_embeds entrypoint, 3-state contract) ----
+    # ---- 2. Text decoder (inputs_embeds entrypoint, 5-state hybrid contract) ----
     logging.info("Loading LFM3 text decoder from safetensors...")
     model = load_model_from_safetensors(
-        model_class=Lfm3ForCausalLMEmbeddingsWindowedSliding,
+        model_class=Lfm3ForCausalLMEmbeddings,
         hf_config=text_cfg,
         model_dir=model_dir,
         max_ctx=max_ctx,
@@ -140,7 +139,7 @@ async def export_bundle(
     ref = reference_inputs[MAIN_GRAPH_NAME]
     dyn = dynamic_shapes[MAIN_GRAPH_NAME]
 
-    logging.info("Exporting text decoder to CoreAI format (3-state hybrid + prefill)...")
+    logging.info("Exporting text decoder to CoreAI format (5-state hybrid + prefill)...")
     program = export_to_coreai(
         model,
         ref,
@@ -251,9 +250,7 @@ async def _export_vision_encoder(
             f"expected (1, {num_visual_tokens}, {text_hidden}) torch.float16"
         )
         if test_out.shape != (1, num_visual_tokens, text_hidden):
-            raise RuntimeError(
-                f"Vision output shape mismatch: {tuple(test_out.shape)}"
-            )
+            raise RuntimeError(f"Vision output shape mismatch: {tuple(test_out.shape)}")
 
     program = export_to_coreai(
         encoder,

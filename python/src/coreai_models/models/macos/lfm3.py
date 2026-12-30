@@ -127,12 +127,8 @@ def _rope_inv_freq(rope_params: dict, head_dim: int) -> torch.Tensor:
     base = rope_params["rope_theta"]
     partial_rotary_factor = rope_params.get("partial_rotary_factor", 1.0)
     rope_angles = int(partial_rotary_factor * head_dim) // 2
-    inv_freq = 1.0 / (
-        base ** (torch.arange(0, 2 * rope_angles, 2, dtype=torch.float32) / head_dim)
-    )
-    return torch.cat(
-        (inv_freq, torch.zeros(head_dim // 2 - rope_angles, dtype=torch.float32))
-    )
+    inv_freq = 1.0 / (base ** (torch.arange(0, 2 * rope_angles, 2, dtype=torch.float32) / head_dim))
+    return torch.cat((inv_freq, torch.zeros(head_dim // 2 - rope_angles, dtype=torch.float32)))
 
 
 class Lfm3Attention(nn.Module):
@@ -175,9 +171,7 @@ class Lfm3Attention(nn.Module):
         # SDPA) but routes K/V through the growing cache under an explicit
         # window mask — identical attention to the ring, no ring state, so the
         # CoreAI VLM runtime accepts the decoder.
-        self.windowed_sliding = self.is_sliding and getattr(
-            config, "sliding_window_masked", False
-        )
+        self.windowed_sliding = self.is_sliding and getattr(config, "sliding_window_masked", False)
         self.sdpa = SDPA(is_causal=not self.is_sliding)
 
         # RoPE frequencies are per layer type (full: partial rotary, theta 1e6;
@@ -205,17 +199,13 @@ class Lfm3Attention(nn.Module):
 
         # QK RMSNorm over head_dim, applied on (B, S, heads, head_dim) before
         # the head transpose, matching HF's Lfm3Attention.
-        query = self.q_norm(
-            self.q_proj(x).view(batch_size, query_len, n_heads, head_dim)
-        ).permute(0, 2, 1, 3)
-        key = self.k_norm(
-            self.k_proj(x).view(batch_size, query_len, n_kv_heads, head_dim)
-        ).permute(0, 2, 1, 3)
-        value = (
-            self.v_proj(x)
-            .view(batch_size, query_len, n_kv_heads, head_dim)
-            .permute(0, 2, 1, 3)
+        query = self.q_norm(self.q_proj(x).view(batch_size, query_len, n_heads, head_dim)).permute(
+            0, 2, 1, 3
         )
+        key = self.k_norm(self.k_proj(x).view(batch_size, query_len, n_kv_heads, head_dim)).permute(
+            0, 2, 1, 3
+        )
+        value = self.v_proj(x).view(batch_size, query_len, n_kv_heads, head_dim).permute(0, 2, 1, 3)
 
         # HF applies RoPE in float32; DecomposedRoPE computes angles in f32 and
         # casts cos/sin to the input dtype, so upcast the values to match.
@@ -257,9 +247,7 @@ class Lfm3Attention(nn.Module):
                 query_len=query_len,
             )
             if self.windowed_sliding:
-                attn_output = self.sdpa(
-                    query, key, value, attn_mask=sliding_mask
-                )
+                attn_output = self.sdpa(query, key, value, attn_mask=sliding_mask)
             else:
                 attn_output = self.sdpa(query, key, value)
         else:
@@ -269,9 +257,7 @@ class Lfm3Attention(nn.Module):
         # sigmoid gate broadcasts over head_dim, then heads fold into the
         # projection input in q_proj's row-major (head, dim) layout.
         attn_output = attn_output.permute(0, 2, 1, 3)
-        attn_output = (attn_output * gate).reshape(
-            batch_size, query_len, n_heads * head_dim
-        )
+        attn_output = (attn_output * gate).reshape(batch_size, query_len, n_heads * head_dim)
         return self.o_proj(attn_output)
 
 
@@ -318,9 +304,7 @@ class Lfm3ShortConv(nn.Module):
         # Causal depthwise conv, tap-major: output[j] = sum_tap w[tap] * input[j + tap].
         conv_out = conv_input[:, :seq_len, :] * self.conv_weight[0]
         for tap in range(1, self.conv_kernel_size):
-            conv_out = conv_out + conv_input[:, tap : tap + seq_len, :] * self.conv_weight[
-                tap
-            ]
+            conv_out = conv_out + conv_input[:, tap : tap + seq_len, :] * self.conv_weight[tap]
 
         conv_cache.update_states(slot_idx, conv_input[:, -window:, :])
 
@@ -394,10 +378,7 @@ class Lfm3Model(nn.Module):
         hidden_size = config.hidden_size
         self.embed_tokens = nn.Embedding(config.vocab_size, hidden_size)
         self.layers = nn.ModuleList(
-            [
-                Lfm3DecoderLayer(config, layer_idx)
-                for layer_idx in range(config.num_hidden_layers)
-            ]
+            [Lfm3DecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
         )
         self.embedding_norm = RMSNorm(hidden_size, eps=config.norm_eps)
 
@@ -697,12 +678,8 @@ class Lfm3ForCausalLM(BaseForCausalLM):
         ctx = max_seq_len or config.max_position_embeddings
         n_global, n_sliding, n_conv, n_kv_heads, head_dim = self._cache_shapes(config)
         with torch.device(device):
-            key_cache = torch.zeros(
-                n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype
-            )
-            value_cache = torch.zeros(
-                n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype
-            )
+            key_cache = torch.zeros(n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype)
+            value_cache = torch.zeros(n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype)
             sliding_key_cache = torch.zeros(
                 n_sliding, 1, n_kv_heads, config.sliding_window, head_dim, dtype=dtype
             )
@@ -712,7 +689,9 @@ class Lfm3ForCausalLM(BaseForCausalLM):
             conv_states = torch.zeros(
                 n_conv, 1, config.conv_L_cache - 1, config.hidden_size, dtype=dtype
             )
-        return EagerState((key_cache, value_cache, sliding_key_cache, sliding_value_cache, conv_states))
+        return EagerState(
+            (key_cache, value_cache, sliding_key_cache, sliding_value_cache, conv_states)
+        )
 
     @override
     def build_reference_inputs(
@@ -851,9 +830,7 @@ class Lfm3ForCausalLMEmbeddings(Lfm3ForCausalLM):
     ) -> dict[str, dict[str, Any]]:
         inputs = super().build_reference_inputs(config, target_dtype, spec)[MAIN_GRAPH_NAME]
         batch_size, query_len = inputs.pop("input_ids").shape
-        inputs_embeds = torch.randn(
-            batch_size, query_len, config.hidden_size, dtype=target_dtype
-        )
+        inputs_embeds = torch.randn(batch_size, query_len, config.hidden_size, dtype=target_dtype)
         # First, to keep forward's parameter order.
         return {MAIN_GRAPH_NAME: {"inputs_embeds": inputs_embeds, **inputs}}
 
@@ -926,12 +903,8 @@ class Lfm3ForCausalLMEmbeddingsNoSliding(Lfm3ForCausalLMEmbeddings):
         ctx = max_seq_len or config.max_position_embeddings
         n_global, _, n_conv, n_kv_heads, head_dim = self._cache_shapes(config)
         with torch.device(device):
-            key_cache = torch.zeros(
-                n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype
-            )
-            value_cache = torch.zeros(
-                n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype
-            )
+            key_cache = torch.zeros(n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype)
+            value_cache = torch.zeros(n_global, 1, n_kv_heads, ctx, head_dim, dtype=dtype)
             conv_states = torch.zeros(
                 n_conv, 1, config.conv_L_cache - 1, config.hidden_size, dtype=dtype
             )

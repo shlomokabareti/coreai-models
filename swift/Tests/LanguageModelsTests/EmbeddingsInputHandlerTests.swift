@@ -62,15 +62,43 @@ struct EmbeddingsInputHandlerTests {
         #expect(rows(of: merged) == [[1, 1], [70, 71]])
     }
 
-    @Test("scatterMerge rejects a placeholder count that does not match the image embeddings")
-    func countMismatchThrows() {
+    @Test("scatterMerge reads image rows from firstImageRow, for a chunk's placeholder slice")
+    func firstImageRowOffsets() throws {
+        let text = embeddings([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]])
+        let image = embeddings([[70, 70], [71, 71], [72, 72], [73, 73]])
+        // A middle chunk holding the second and third placeholders of a four-image prompt.
+        let tokens: [Int32] = [5, imageTokenId, 6, imageTokenId, 7]
+
+        let merged = try EmbeddingsInputHandler.scatterMerge(
+            textEmbeddings: text, imageEmbeddings: image, tokens: tokens[...],
+            imageTokenId: imageTokenId, firstImageRow: 1)
+
+        #expect(rows(of: merged) == [[1, 1], [71, 71], [3, 3], [72, 72], [5, 5]])
+    }
+
+    @Test("scatterMerge allows fewer placeholders than image rows when the window fits")
+    func placeholderWindowWithinRows() throws {
+        let text = embeddings([[1, 1], [2, 2], [3, 3]])
+        let image = embeddings([[70, 71], [80, 81], [90, 91]])
+        let tokens: [Int32] = [5, imageTokenId, 7]
+
+        let merged = try EmbeddingsInputHandler.scatterMerge(
+            textEmbeddings: text, imageEmbeddings: image, tokens: tokens[...],
+            imageTokenId: imageTokenId, firstImageRow: 2)
+
+        #expect(rows(of: merged) == [[1, 1], [90, 91], [3, 3]])
+    }
+
+    @Test("scatterMerge rejects a placeholder window that runs past the image embeddings")
+    func windowOutOfBoundsThrows() {
         let text = embeddings([[1, 1], [2, 2], [3, 3]])
         let image = embeddings([[70, 71], [80, 81]])
-        let tokens: [Int32] = [5, imageTokenId, 7]
+        let tokens: [Int32] = [5, imageTokenId, imageTokenId, 7]
 
         #expect(throws: InferenceRuntimeError.self) {
             _ = try EmbeddingsInputHandler.scatterMerge(
-                textEmbeddings: text, imageEmbeddings: image, tokens: tokens[...], imageTokenId: imageTokenId)
+                textEmbeddings: text, imageEmbeddings: image, tokens: tokens[...],
+                imageTokenId: imageTokenId, firstImageRow: 1)
         }
     }
 
