@@ -505,22 +505,33 @@ final class ServerState: @unchecked Sendable {
         seed: UInt64? = nil,
         frequencyPenalty: Double? = nil,
         presencePenalty: Double? = nil,
+        repetitionPenalty: Double? = nil,
+        repetitionPenaltyWindow: Int? = nil,
         logitBias: [Int32: Float]? = nil
     ) throws -> SamplingConfiguration {
+        // The window only scopes the penalty; without one it would be decoded and ignored.
+        if repetitionPenaltyWindow != nil, repetitionPenalty == nil {
+            throw ServerError.badRequest(
+                "repetition_penalty_window requires repetition_penalty")
+        }
         let temp = temperature ?? config.defaultTemperature
         let hasAdditiveProcessing =
-            (frequencyPenalty ?? 0) != 0 || (presencePenalty ?? 0) != 0 || !(logitBias?.isEmpty ?? true)
+            (frequencyPenalty ?? 0) != 0 || (presencePenalty ?? 0) != 0
+            || !(logitBias?.isEmpty ?? true) || repetitionPenalty != nil
         if temp == 0 {
             // Greedy: additive penalties and the logit bias still shift the argmax, so build a
             // full temperature-0 config carrying them rather than dropping to bare `.greedy`.
             guard hasAdditiveProcessing else { return .greedy }
             if let error = SamplingConfiguration.parameterError(
-                0, frequencyPenalty: frequencyPenalty, presencePenalty: presencePenalty)
+                0, nil, nil, nil, repetitionPenalty, repetitionPenaltyWindow,
+                frequencyPenalty: frequencyPenalty, presencePenalty: presencePenalty)
             {
                 throw ServerError.badRequest(error.message(naming: error.parameter.requestField))
             }
             return SamplingConfiguration(
                 temperature: 0,
+                repetitionPenalty: repetitionPenalty,
+                repetitionPenaltyWindow: repetitionPenaltyWindow,
                 seed: seed,
                 frequencyPenalty: frequencyPenalty,
                 presencePenalty: presencePenalty,
@@ -531,7 +542,8 @@ final class ServerState: @unchecked Sendable {
         let topP = topP ?? config.defaultTopP
         let minP = minP ?? config.defaultMinP
         if let error = SamplingConfiguration.parameterError(
-            temp, topK, topP, minP, frequencyPenalty: frequencyPenalty, presencePenalty: presencePenalty)
+            temp, topK, topP, minP, repetitionPenalty, repetitionPenaltyWindow,
+            frequencyPenalty: frequencyPenalty, presencePenalty: presencePenalty)
         {
             throw ServerError.badRequest(error.message(naming: error.parameter.requestField))
         }
@@ -540,6 +552,8 @@ final class ServerState: @unchecked Sendable {
             topK: topK,
             topP: topP,
             minP: minP,
+            repetitionPenalty: repetitionPenalty,
+            repetitionPenaltyWindow: repetitionPenaltyWindow,
             seed: seed,
             frequencyPenalty: frequencyPenalty,
             presencePenalty: presencePenalty,

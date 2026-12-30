@@ -1366,6 +1366,8 @@ func makeSamplingConfig(
         seed: chatRequest.seed,
         frequencyPenalty: chatRequest.frequencyPenalty,
         presencePenalty: chatRequest.presencePenalty,
+        repetitionPenalty: chatRequest.repetitionPenalty,
+        repetitionPenaltyWindow: chatRequest.repetitionPenaltyWindow,
         logitBias: logitBias
     )
 }

@@ -22,6 +22,13 @@ public struct ChatCompletionRequest: Decodable, Sendable {
     /// Additive penalty applied once if a token has appeared at all (range [-2, 2]).
     /// Applied as `logit -= presencePenalty` for any seen token.
     public let presencePenalty: Double?
+    /// Multiplicative penalty on tokens already generated (>= 1), Hugging Face
+    /// `repetition_penalty` semantics: positive logits of seen tokens are divided by the
+    /// penalty, negative logits multiplied.
+    public let repetitionPenalty: Double?
+    /// Optional cap on how many recent tokens the repetition penalty considers (> 0).
+    /// Nil means every generated token.
+    public let repetitionPenaltyWindow: Int?
     /// Per-token logit bias keyed by token-ID string → bias value (range [-100, 100]).
     /// Applied as `logit += bias` before sampling.
     public let logitBias: [String: Double]?
@@ -51,6 +58,8 @@ public struct ChatCompletionRequest: Decodable, Sendable {
         case topK = "top_k"
         case frequencyPenalty = "frequency_penalty"
         case presencePenalty = "presence_penalty"
+        case repetitionPenalty = "repetition_penalty"
+        case repetitionPenaltyWindow = "repetition_penalty_window"
         case logitBias = "logit_bias"
         case responseFormat = "response_format"
         case toolChoice = "tool_choice"
@@ -75,6 +84,8 @@ public struct ChatCompletionRequest: Decodable, Sendable {
         seed = try container.decodeIfPresent(UInt64.self, forKey: .seed)
         frequencyPenalty = try container.decodeIfPresent(Double.self, forKey: .frequencyPenalty)
         presencePenalty = try container.decodeIfPresent(Double.self, forKey: .presencePenalty)
+        repetitionPenalty = try container.decodeIfPresent(Double.self, forKey: .repetitionPenalty)
+        repetitionPenaltyWindow = try container.decodeIfPresent(Int.self, forKey: .repetitionPenaltyWindow)
         logitBias = try container.decodeIfPresent([String: Double].self, forKey: .logitBias)
         stream = try container.decodeIfPresent(Bool.self, forKey: .stream)
         responseFormat = try container.decodeIfPresent(ResponseFormat.self, forKey: .responseFormat)
