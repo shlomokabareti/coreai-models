@@ -113,7 +113,10 @@ private func handleChatCompletionsFromBody(body: ByteBuffer, state: ServerState,
         // The body's own text goes with it, so a schema keeps its property order.
         chatRequest = try ChatCompletionRequest(json: Data(buffer: body))
     } catch {
-        let err = ErrorResponse(error: .init(message: "\(error)", type: "invalid_request_error", code: nil))
+        // A ServerError thrown while decoding (e.g. malformed message content) has a readable
+        // description; other decoding errors print their own diagnostics.
+        let message = (error as? ServerError)?.errorDescription ?? "\(error)"
+        let err = ErrorResponse(error: .init(message: message, type: "invalid_request_error", code: nil))
         let data = try JSONEncoder().encode(err)
         return Response(
             status: .badRequest, headers: [.contentType: "application/json"],
@@ -130,6 +133,7 @@ func handleChatCompletion(_ chatRequest: ChatCompletionRequest, state: ServerSta
     // Checks that need no engine run before the request waits for a slot, so they answer 400, not 429.
     let outputSchema: String?
     do {
+        try checkRequestShape(chatRequest)
         try checkMessageRoles(chatRequest)
         try checkContentParts(chatRequest)
         outputSchema = replySchema(chatRequest, toolCallMode: try chatRequest.toolCallMode())
@@ -566,6 +570,7 @@ func prepareStreaming(
     if !streaming, chatRequest.includeUsage != nil {
         throw ServerError.badRequest("stream_options is only allowed when stream is true")
     }
+    try checkRequestShape(chatRequest)
     try checkMessageRoles(chatRequest)
     try checkContentParts(chatRequest)
     let toolCallMode = try chatRequest.toolCallMode()
@@ -943,6 +948,24 @@ private func handleStreamingRequest(
 /// `response_format`'s; nil when the reply is free.
 func replySchema(_ chatRequest: ChatCompletionRequest, toolCallMode: ToolCallMode) -> String? {
     toolCallMode.forcedSchema ?? chatRequest.responseFormat?.extractedSchema
+}
+
+/// Throws `ServerError.badRequest` for a request with no messages or an `n` other than 1.
+/// The HTTP route checks before the request takes a slot; `prepareStreaming` checks again for
+/// `--replay` and other callers.
+func checkRequestShape(_ chatRequest: ChatCompletionRequest) throws {
+    guard !chatRequest.messages.isEmpty else {
+        throw ServerError.badRequest("messages must not be empty")
+    }
+    if let n = chatRequest.n {
+        guard n >= 1 else {
+            throw ServerError.badRequest("n must be at least 1")
+        }
+        guard n == 1 else {
+            throw ServerError.badRequest(
+                "n>1 is not supported; the server generates a single choice per request")
+        }
+    }
 }
 
 /// Throws `ServerError.badRequest` for a message whose role, in any case, is not one of

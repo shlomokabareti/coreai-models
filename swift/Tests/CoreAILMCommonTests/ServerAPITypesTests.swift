@@ -96,6 +96,54 @@ struct ServerAPITypesTests {
         }
     }
 
+    @Test("n decodes")
+    func nDecodes() throws {
+        let json = """
+            {"messages":[{"role":"user","content":"Hi"}],"n":3}
+            """.data(using: .utf8)!
+        let request = try JSONDecoder().decode(ChatCompletionRequest.self, from: json)
+        #expect(request.n == 3)
+    }
+
+    @Test("Absent or null content decodes as empty text")
+    func absentOrNullContent() throws {
+        for json in [
+            #"{"messages":[{"role":"assistant","tool_calls":[]}]}"#,
+            #"{"messages":[{"role":"assistant","content":null,"tool_calls":[]}]}"#,
+            #"{"messages":[{"role":"user","content":[]}]}"#,
+        ] {
+            let request = try JSONDecoder().decode(
+                ChatCompletionRequest.self, from: Data(json.utf8))
+            #expect(request.messages.count == 1)
+        }
+        let nullContent = try JSONDecoder().decode(
+            ChatCompletionRequest.self,
+            from: Data(#"{"messages":[{"role":"assistant","content":null}]}"#.utf8))
+        #expect(nullContent.messages[0].content == .text(""))
+        let emptyParts = try JSONDecoder().decode(
+            ChatCompletionRequest.self,
+            from: Data(#"{"messages":[{"role":"user","content":[]}]}"#.utf8))
+        #expect(emptyParts.messages[0].content == .parts([]))
+    }
+
+    @Test("Malformed message content is a bad request, not silent empty text")
+    func malformedContent() throws {
+        // content as a bare number, a text part missing "text", an image part
+        // missing "image_url", and an image_url without "url" all used to decode
+        // to empty text; they are refused now.
+        for json in [
+            #"{"messages":[{"role":"user","content":123}]}"#,
+            #"{"messages":[{"role":"user","content":[{"type":"text"}]}]}"#,
+            #"{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}"#,
+            #"{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{}}]}]}"#,
+            #"{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":123}}]}]}"#,
+        ] {
+            #expect(throws: ServerError.self) {
+                try JSONDecoder().decode(ChatCompletionRequest.self, from: Data(json.utf8))
+            }
+        }
+    }
+
     // MARK: - Response Encoding
 
     @Test("ChatCompletionResponse encodes required fields")

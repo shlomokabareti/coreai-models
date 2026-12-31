@@ -16,6 +16,9 @@ public struct ChatCompletionRequest: Decodable, Sendable {
     public let topP: Double?
     public let topK: Int?
     public let seed: UInt64?
+    /// Number of choices to generate. Only `1` (or absent) is supported; the server refuses
+    /// any other value rather than silently returning one choice.
+    public let n: Int?
     /// Additive penalty scaled by how often a token has already appeared (range [-2, 2]).
     /// Applied as `logit -= frequencyPenalty * count`.
     public let frequencyPenalty: Double?
@@ -50,7 +53,7 @@ public struct ChatCompletionRequest: Decodable, Sendable {
     public let includeUsage: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case model, messages, temperature, stream, stop, tools, raw, seed
+        case model, messages, temperature, stream, stop, tools, raw, seed, n
         case streamOptions = "stream_options"
         case maxTokens = "max_tokens"
         case maxCompletionTokens = "max_completion_tokens"
@@ -82,6 +85,7 @@ public struct ChatCompletionRequest: Decodable, Sendable {
         topP = try container.decodeIfPresent(Double.self, forKey: .topP)
         topK = try container.decodeIfPresent(Int.self, forKey: .topK)
         seed = try container.decodeIfPresent(UInt64.self, forKey: .seed)
+        n = try container.decodeIfPresent(Int.self, forKey: .n)
         frequencyPenalty = try container.decodeIfPresent(Double.self, forKey: .frequencyPenalty)
         presencePenalty = try container.decodeIfPresent(Double.self, forKey: .presencePenalty)
         repetitionPenalty = try container.decodeIfPresent(Double.self, forKey: .repetitionPenalty)
@@ -279,8 +283,13 @@ public struct ChatMessage: Decodable, Sendable {
             content = .text(text)
         } else if let parts = try? container.decode([ContentPart].self, forKey: .content) {
             content = .parts(parts)
-        } else {
+        } else if !container.contains(.content) || (try? container.decodeNil(forKey: .content)) == true {
+            // Absent or null content (assistant messages with tool calls send null).
             content = .text("")
+        } else {
+            throw ServerError.badRequest(
+                "invalid message content for role '\(role)': expected a string, "
+                    + "an array of content parts, or null")
         }
     }
 }
